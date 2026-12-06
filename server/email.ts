@@ -1,7 +1,6 @@
 import { MailService } from '@sendgrid/mail';
 import nodemailer from 'nodemailer';
 import Mailgun from 'mailgun.js';
-import * as SibApiV3Sdk from '@sendinblue/client';
 import { storage } from './storage';
 import type { InsertMessageInbox } from '@shared/schema';
 
@@ -43,10 +42,21 @@ if (useMailgun) {
 }
 
 // Initialize Brevo (Sendinblue) if available
-let brevoClient: any = null;
+// Brevo's transactional-email REST endpoint, called directly. The deprecated
+// @sendinblue/client SDK pulled in the unmaintained `request` library (critical
+// npm-audit findings); its request body maps 1:1 onto this JSON payload.
+let brevoClient: { sendTransacEmail(msg: Record<string, unknown>): Promise<void> } | null = null;
 if (useBrevo) {
-  brevoClient = new SibApiV3Sdk.TransactionalEmailsApi();
-  brevoClient.setApiKey(SibApiV3Sdk.TransactionalEmailsApiApiKeys.apiKey, process.env.BREVO_API_KEY!);
+  brevoClient = {
+    async sendTransacEmail(msg) {
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': process.env.BREVO_API_KEY!, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(msg),
+      });
+      if (!r.ok) throw new Error(`Brevo HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    },
+  };
 }
 
 // Initialize email transporter with multiple provider support
@@ -329,13 +339,13 @@ export async function sendStormAlert(params: StormAlertEmailParams): Promise<boo
       console.log(`Storm alert email sent via SendGrid to ${params.to}`);
     } else if (useBrevo) {
       // Send via Brevo (300 free emails/day)
-      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+      const sendSmtpEmail = {} as Record<string, any>;
       sendSmtpEmail.subject = subject;
       sendSmtpEmail.htmlContent = html;
       sendSmtpEmail.sender = { name: 'StormTracker Alerts', email: 'alerts@stormtracker.app' };
       sendSmtpEmail.to = [{ email: params.to }];
       
-      await brevoClient.sendTransacEmail(sendSmtpEmail);
+      await brevoClient!.sendTransacEmail(sendSmtpEmail);
       console.log(`Storm alert email sent via Brevo to ${params.to}`);
     } else if (emailTransporter) {
       // Send via SMTP (Gmail, Outlook, Yahoo, or generic)
@@ -415,13 +425,13 @@ export async function sendSMSAlert(params: SMSAlertParams): Promise<boolean> {
       console.log(`SMS alert sent via SendGrid to ${cleanPhone} via ${params.carrier}`);
     } else if (useBrevo) {
       // Send via Brevo
-      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+      const sendSmtpEmail = {} as Record<string, any>;
       sendSmtpEmail.subject = '';
       sendSmtpEmail.textContent = message;
       sendSmtpEmail.sender = { email: 'alerts@stormtracker.app' };
       sendSmtpEmail.to = [{ email: smsEmail }];
       
-      await brevoClient.sendTransacEmail(sendSmtpEmail);
+      await brevoClient!.sendTransacEmail(sendSmtpEmail);
       console.log(`SMS alert sent via Brevo to ${cleanPhone} via ${params.carrier}`);
     } else if (emailTransporter) {
       // Send via SMTP provider
@@ -488,13 +498,13 @@ export async function sendTestSMS(phoneNumber: string, carrier: string, name: st
       console.log(`Test SMS sent via SendGrid to ${cleanPhone} via ${carrier}`);
     } else if (useBrevo) {
       // Send via Brevo
-      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+      const sendSmtpEmail = {} as Record<string, any>;
       sendSmtpEmail.subject = '';
       sendSmtpEmail.textContent = message;
       sendSmtpEmail.sender = { email: 'alerts@stormtracker.app' };
       sendSmtpEmail.to = [{ email: smsEmail }];
       
-      await brevoClient.sendTransacEmail(sendSmtpEmail);
+      await brevoClient!.sendTransacEmail(sendSmtpEmail);
       console.log(`Test SMS sent via Brevo to ${cleanPhone} via ${carrier}`);
     } else if (emailTransporter) {
       // Send via SMTP provider
@@ -579,13 +589,13 @@ export async function sendTestAlert(params: TestAlertParams): Promise<boolean> {
       console.log(`Test alert email sent via SendGrid to ${params.to}`);
     } else if (useBrevo) {
       // Send via Brevo
-      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+      const sendSmtpEmail = {} as Record<string, any>;
       sendSmtpEmail.subject = subject;
       sendSmtpEmail.htmlContent = html;
       sendSmtpEmail.sender = { name: 'StormTracker Alerts', email: 'alerts@stormtracker.app' };
       sendSmtpEmail.to = [{ email: params.to }];
       
-      await brevoClient.sendTransacEmail(sendSmtpEmail);
+      await brevoClient!.sendTransacEmail(sendSmtpEmail);
       console.log(`Test alert email sent via Brevo to ${params.to}`);
     } else if (emailTransporter) {
       // Send via SMTP provider
