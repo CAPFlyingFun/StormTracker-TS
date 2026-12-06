@@ -509,7 +509,8 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
         zoomControl: true,
         attributionControl: true,
         preferCanvas: true
-      }).setView([location.lat, location.lon], 10);
+      });
+      map.fitBounds(window.L.latLng(location.lat, location.lon).toBounds(2 * radarRange * 1609.34));
 
       // Add dark base tile layer
       window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
@@ -555,7 +556,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     const map = mapInstanceRef.current;
     if (!map || !window.L) return;
 
-    map.setView([location.lat, location.lon], 10);
+    map.fitBounds(window.L.latLng(location.lat, location.lon).toBounds(2 * radarRange * 1609.34));
 
     // Remove existing range circle
     if (rangeCircleRef.current) {
@@ -597,7 +598,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     const centerLon = location.lon;
 
     // Draw distance rings (every 10 miles for cleaner look)
-    const distanceRings = [10, 20, 30, 40, 50];
+    const distanceRings = [1, 2, 3, 4].map(step => radarRange * step / 4);
     distanceRings.forEach(distance => {
       const ring = window.L.circle([centerLat, centerLon], {
         color: '#64748b',
@@ -614,11 +615,11 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     // Draw angular sectors (every 30 degrees) - ensure complete circle
     for (let angle = 0; angle < 360; angle += 30) {
       const angleInRadians = (angle * Math.PI) / 180;
-      const maxDistance = 50; // 50 miles
+      const maxDistance = radarRange;
       const distanceInDegrees = maxDistance / 69.0; // Rough conversion
       
       const endLat = centerLat + (distanceInDegrees * Math.cos(angleInRadians));
-      const endLon = centerLon + (distanceInDegrees * Math.sin(angleInRadians));
+      const endLon = centerLon + (distanceInDegrees * Math.sin(angleInRadians)) / Math.cos(centerLat * Math.PI / 180);
       
       const sectorLine = window.L.polyline([
         [centerLat, centerLon],
@@ -2001,19 +2002,16 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     if (!map || !radarLayerRef.current) return;
 
     try {
-      // Get map bounds and center
-      const center = map.getCenter();
-      const zoom = map.getZoom();
-      const bounds = map.getBounds();
+      const center = { lat: location.lat, lng: location.lon };
+      // Sample the regional mosaic at a fixed resolution even when the user zooms in.
+      const zoom = 7;
+      const scanBounds = window.L.latLng(center.lat, center.lng).toBounds(2 * radarRange * 1609.34);
+      const northLat = Math.min(85.0511, scanBounds.getNorth());
+      const southLat = Math.max(-85.0511, scanBounds.getSouth());
+      const eastLng = scanBounds.getEast();
+      const westLng = scanBounds.getWest();
 
-      // Calculate the 50-mile radius boundary
-      const radiusInDegrees = 50 / 69.0; // 50 miles in degrees
-      const northLat = center.lat + radiusInDegrees;
-      const southLat = center.lat - radiusInDegrees;
-      const eastLng = center.lng + radiusInDegrees / Math.cos(center.lat * Math.PI / 180);
-      const westLng = center.lng - radiusInDegrees / Math.cos(center.lat * Math.PI / 180);
-
-      // Find all tiles that overlap with our 50-mile radius
+      // Find all tiles that overlap the scan area
       const tilesToCheck = [];
       const minTileX = Math.floor((westLng + 180) / 360 * Math.pow(2, zoom));
       const maxTileX = Math.floor((eastLng + 180) / 360 * Math.pow(2, zoom));
@@ -2120,9 +2118,9 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
                     const pixelLatRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + y / tileSize) / Math.pow(2, zoom))));
                     const pixelLat = pixelLatRad * 180 / Math.PI;
                     
-                    // Check if this point is within our 50-mile radius
+                    // Check if this point is within the detection radius
                     const distance = calculateDistance(center.lat, center.lng, pixelLat, pixelLng);
-                    if (distance <= 50) {
+                    if (distance <= radarRange) {
                       // Allow closer spacing for higher intensity precipitation
                       let shouldAdd = true;
                       
@@ -2239,19 +2237,16 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     if (!map || !radarLayerRef.current || radarFrames.length === 0) return;
 
     try {
-      // Get map bounds and center
-      const center = map.getCenter();
-      const rawZoom = map.getZoom();
-      const zoom = Math.min(rawZoom, 7);
+      const center = { lat: location.lat, lng: location.lon };
+      // Sample the regional mosaic at a fixed resolution even when the user zooms in.
+      const zoom = 7;
+      const scanBounds = window.L.latLng(center.lat, center.lng).toBounds(2 * radarRange * 1609.34);
+      const northLat = Math.min(85.0511, scanBounds.getNorth());
+      const southLat = Math.max(-85.0511, scanBounds.getSouth());
+      const eastLng = scanBounds.getEast();
+      const westLng = scanBounds.getWest();
 
-      // Calculate the 50-mile radius boundary
-      const radiusInDegrees = 50 / 69.0; // 50 miles in degrees
-      const northLat = center.lat + radiusInDegrees;
-      const southLat = center.lat - radiusInDegrees;
-      const eastLng = center.lng + radiusInDegrees / Math.cos(center.lat * Math.PI / 180);
-      const westLng = center.lng - radiusInDegrees / Math.cos(center.lat * Math.PI / 180);
-
-      // Find all tiles that overlap with our 50-mile radius
+      // Find all tiles that overlap the scan area
       const tilesToCheck = [];
       const minTileX = Math.floor((westLng + 180) / 360 * Math.pow(2, zoom));
       const maxTileX = Math.floor((eastLng + 180) / 360 * Math.pow(2, zoom));
@@ -2361,9 +2356,9 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
                     const pixelLatRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + y / tileSize) / Math.pow(2, zoom))));
                     const pixelLat = pixelLatRad * 180 / Math.PI;
                     
-                    // Check if this point is within our 50-mile radius
+                    // Check if this point is within the detection radius
                     const distance = calculateDistance(center.lat, center.lng, pixelLat, pixelLng);
-                    if (distance <= 50) {
+                    if (distance <= radarRange) {
                       // Allow closer spacing for higher intensity precipitation
                       let shouldAdd = true;
                       

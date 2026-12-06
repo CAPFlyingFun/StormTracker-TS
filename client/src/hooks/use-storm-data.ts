@@ -61,8 +61,9 @@ export function useStormData(location: Location | null, radius: number) {
     },
   });
 
+  const alertRadius = 50;
   const alertsQuery = useQuery({
-    queryKey: ['/api/alerts', location?.lat, location?.lon, radius],
+    queryKey: ['/api/alerts', location?.lat, location?.lon, alertRadius],
     enabled: !!location,
     refetchInterval: false,
     queryFn: async () => {
@@ -71,7 +72,7 @@ export function useStormData(location: Location | null, radius: number) {
       const response = await apiRequest('POST', '/api/alerts', {
         lat: location.lat,
         lon: location.lon,
-        radius,
+        radius: alertRadius,
       });
       
       return response.json() as Promise<WeatherAlert[]>;

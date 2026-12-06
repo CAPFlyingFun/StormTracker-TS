@@ -327,7 +327,7 @@ export const locationSearchSchema = z.object({
 export const weatherDataRequestSchema = z.object({
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).max(180),
-  radius: z.number().min(5).max(50).default(30),
+  radius: z.number().min(5).max(200).default(30),
 });
 
 // Types

@@ -324,7 +324,7 @@ export default function StormTracker() {
   const { t } = useLanguage();
   const [useMetric, setUseMetric] = useState(false);
   const [isTracking, setIsTracking] = useState(true);
-  const radarRange = 50;
+  const radarRange = 200;
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [show3D, setShow3D] = useState(false);
   const [viewMode, setViewMode] = useState<'map' | 'sonar' | '3d'>('map');
@@ -969,7 +969,7 @@ export default function StormTracker() {
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-white truncate">{location.name}</h2>
                     <p className="text-slate-400 text-[10px]">
-                      {formatDistance(50)} {t.detectionRadius} • {currentRadarSource === 'nexrad' ? 'NEXRAD' : 'RainViewer'}
+                      {formatDistance(radarRange)} {t.detectionRadius} • {currentRadarSource === 'nexrad' ? 'NEXRAD' : 'RainViewer'}
                       {lastUpdate && ` • ${lastUpdate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
                     </p>
                   </div>
@@ -1087,7 +1087,7 @@ export default function StormTracker() {
                       {location.lat.toFixed(4)}°{location.lat >= 0 ? 'N' : 'S'}, {Math.abs(location.lon).toFixed(4)}°{location.lon >= 0 ? 'E' : 'W'}
                     </p>
                     <p className="text-slate-300 text-sm sm:text-base">
-                      {t.detectionRadius}: {formatDistance(50)} ({t.unifiedSystem})
+                      {t.detectionRadius}: {formatDistance(radarRange)} ({t.unifiedSystem})
                     </p>
                   </div>
                 </div>
