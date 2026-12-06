@@ -1,0 +1,79 @@
+name: Full-stack smoke test
+# Test-only: builds and runs the Express + Vite app against a FRESH, throwaway
+# PostgreSQL service container and live public weather services. It never
+# deploys or publishes anything and only has read access to the repository.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stormtest
+          POSTGRES_DB: stormtracker_test
+          POSTGRES_HOST_AUTH_METHOD: trust   # disposable CI container, no secret
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U stormtest"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://stormtest@127.0.0.1:5432/stormtracker_test
+      DATABASE_DRIVER: pg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Clean install (lockfile)
+        run: npm ci
+      - name: Dependency audit (fails on any known vulnerability)
+        run: npm audit --audit-level=low
+      - name: Apply schema to the fresh test database
+        run: npm run db:push
+
+      - name: Development mode serves web + API together
+        run: |
+          PORT=5001 nohup npm run dev > dev.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:5001/ >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:5001/ | grep -q '/@vite/client'
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5001/api/definitely-not-a-route); test "$code" = 404
+          curl -s -o /dev/null -w 'dev /api/nws-alerts -> %{http_code}\n' 'http://127.0.0.1:5001/api/nws-alerts?lat=30.4213&lon=-87.2169'
+          pkill -f 'tsx server/index.ts' || true
+
+      - name: Production build
+        run: npm run build
+      - name: Start production server
+        run: |
+          PORT=5000 nohup npm start > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:5000/ >/dev/null && break; sleep 1; done
+
+      - name: Install the test driver (not an app dependency; uses the runner's Chrome)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --no-save --no-audit playwright@1.58.2
+      - name: Smoke test (live upstreams)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node scripts/smoke-fullstack.mjs
+
+      - name: Server logs
+        if: always()
+        run: |
+          echo '--- dev.log'; tail -60 dev.log || true
+          echo '--- server.log'; tail -200 server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-out
+          path: smoke-out/

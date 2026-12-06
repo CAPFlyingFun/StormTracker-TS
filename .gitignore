@@ -4,3 +4,15 @@ dist
 server/public
 vite.config.ts.*
 *.tar.gz
+# local secrets and data never belong in git
+.env
+.env.*
+!.env.example
+*.zip
+*.sql.gz
+db-export*
+*backup*.sql
+*.dump
+*.sqlite
+.pgdata/
+smoke-out/

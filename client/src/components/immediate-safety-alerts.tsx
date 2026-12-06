@@ -131,6 +131,8 @@ interface ImmediateSafetyAlertsProps {
   storms: Storm[];
   isLoading: boolean;
   windsAloftData?: any;
+  // Last radar scan result; failed tiles mean storm threats were NOT checked
+  scanStatus?: { source: string; failed: number; total: number; error: string | null } | null;
 }
 
 const getSeverityColor = (severity: string): string => {
@@ -148,18 +150,22 @@ const getSeverityColor = (severity: string): string => {
 const getDirectionName = getCompassDirection;
 const getIntensityCategory = getStormCategory;
 
-export default function ImmediateSafetyAlerts({ location, storms, isLoading, windsAloftData }: ImmediateSafetyAlertsProps) {
+export default function ImmediateSafetyAlerts({ location, storms, isLoading, windsAloftData, scanStatus }: ImmediateSafetyAlertsProps) {
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const { language } = useLanguage();
 
   // Get NWS alerts after delay
-  const { data: nwsAlerts = [], isLoading: alertsLoading } = useQuery({
+  const { data: nwsAlerts = [], isLoading: alertsLoading, error: nwsError } = useQuery({
     queryKey: ['/api/nws-alerts', location?.lat, location?.lon],
     enabled: !!location,
     queryFn: async () => {
       if (!location) return [];
       const response = await fetch(`/api/nws-alerts?lat=${location.lat}&lon=${location.lon}`);
-      if (!response.ok) return [];
+      // A failed NWS check is not "no alerts": surface it
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `NWS alerts HTTP ${response.status}`);
+      }
       const data = await response.json();
       return data.alerts || [];
     },
@@ -434,6 +440,16 @@ export default function ImmediateSafetyAlerts({ location, storms, isLoading, win
                 ) : null;
               })()}
             </>
+          ) : (nwsError || (scanStatus && (scanStatus.error || scanStatus.failed > 0))) ? (
+            <div className="text-amber-300 text-sm space-y-1" data-testid="safety-check-incomplete">
+              <p>Threat check incomplete — not an all-clear</p>
+              {nwsError && <p className="text-xs text-amber-200/80">NWS alerts: {(nwsError as Error).message}</p>}
+              {scanStatus && (scanStatus.error || scanStatus.failed > 0) && (
+                <p className="text-xs text-amber-200/80">
+                  Radar: {scanStatus.error || `${scanStatus.failed} of ${scanStatus.total} tiles failed to load`}
+                </p>
+              )}
+            </div>
           ) : (
             <p className="text-slate-300 text-sm">No immediate weather threats detected</p>
           )}

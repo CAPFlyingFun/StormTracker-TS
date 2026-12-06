@@ -1,3 +1,4 @@
+import "./env";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
@@ -31,16 +32,17 @@ async function validateDatabaseConnection() {
     throw new Error('DATABASE_URL environment variable is not set');
   }
 
-  const { db, sql } = await import('./db.js');
+  const { db, pingDatabase, databaseDriver } = await import('./db.js');
+  log(`Database driver: ${databaseDriver}`);
 
   const maxAttempts = 5;
   const baseDelayMs = 2000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      await sql`SELECT 1`;
+      await pingDatabase();
       log('Database connection validated successfully');
-      return { sql, db };
+      return { db };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       if (attempt < maxAttempts) {
@@ -112,9 +114,15 @@ app.use((req, res, next) => {
     validateEnvironment();
     
     // Validate database connection
-    const { sql, db } = await validateDatabaseConnection();
+    await validateDatabaseConnection();
 
     const server = await registerRoutes(app);
+
+    // Unknown /api paths must 404 as JSON. Otherwise they fall through to the
+    // SPA catch-all and answer 200 with index.html, which looks like success.
+    app.use('/api', (req, res) => {
+      res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` });
+    });
 
     app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
       const status = err.status || err.statusCode || 500;
