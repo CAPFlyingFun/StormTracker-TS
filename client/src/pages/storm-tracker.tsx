@@ -1,3 +1,4 @@
+import { fetchPointAlerts } from "@/lib/public-weather";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getStormCategory, getCompassDirection, calculateApproachAngle, isStormApproaching, calculateETA, formatStormEta } from "@shared/storm-utils";
 import { useLocation } from "@/hooks/use-location";
@@ -404,15 +405,9 @@ export default function StormTracker() {
   });
 
   const { data: nwsAlertsForMap = [] } = useQuery({
-    queryKey: ['/api/nws-alerts', location?.lat, location?.lon, 'map-polygons'],
+    queryKey: ['/api/nws-alerts', location?.lat, location?.lon],
     enabled: !!location,
-    queryFn: async () => {
-      if (!location) return [];
-      const response = await fetch(`/api/nws-alerts?lat=${location.lat}&lon=${location.lon}`);
-      if (!response.ok) return [];
-      const data = await response.json();
-      return data.alerts || [];
-    },
+    queryFn: ({ signal }) => fetchPointAlerts(location.lat, location.lon, signal),
     staleTime: 2 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
   });
@@ -1769,6 +1764,7 @@ export default function StormTracker() {
 
               {mobileTab === 'alerts' && (
                 <ImmediateSafetyAlerts
+                  showAllNws
                   location={location}
                   storms={filteredStorms}
                   isLoading={stormDataLoading}
@@ -1853,7 +1849,7 @@ export default function StormTracker() {
                 { id: 'alerts' as const, icon: '🚨', label: t.alerts },
               ].map(tab => {
                 const isActive = mobileTab === tab.id;
-                const alertCount = tab.id === 'alerts' ? criticalAlerts.length + filteredStorms.filter(s => s.intensity >= 45).length : 0;
+                const alertCount = tab.id === 'alerts' ? nwsAlertsForMap.length + criticalAlerts.length + filteredStorms.filter(s => s.intensity >= 45).length : 0;
                 const stormCount = tab.id === 'storms' ? filteredStorms.length : 0;
                 const hasCritical = tab.id === 'alerts' && criticalAlerts.length > 0;
                 return (

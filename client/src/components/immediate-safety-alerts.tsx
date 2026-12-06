@@ -1,3 +1,4 @@
+import { fetchPointAlerts } from "@/lib/public-weather";
 import { useEffect, useState, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, AlertTriangle, Navigation, Clock, ArrowUpDown } from "lucide-react";
@@ -127,6 +128,7 @@ function isLocationInAlertZone(lat: number, lon: number, alert: NWSAlert): boole
 }
 
 interface ImmediateSafetyAlertsProps {
+  showAllNws?: boolean;
   location: any;
   storms: Storm[];
   isLoading: boolean;
@@ -150,7 +152,7 @@ const getSeverityColor = (severity: string): string => {
 const getDirectionName = getCompassDirection;
 const getIntensityCategory = getStormCategory;
 
-export default function ImmediateSafetyAlerts({ location, storms, isLoading, windsAloftData, scanStatus }: ImmediateSafetyAlertsProps) {
+export default function ImmediateSafetyAlerts({ location, storms, isLoading, windsAloftData, scanStatus, showAllNws = false }: ImmediateSafetyAlertsProps) {
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const { language } = useLanguage();
 
@@ -158,17 +160,7 @@ export default function ImmediateSafetyAlerts({ location, storms, isLoading, win
   const { data: nwsAlerts = [], isLoading: alertsLoading, error: nwsError } = useQuery({
     queryKey: ['/api/nws-alerts', location?.lat, location?.lon],
     enabled: !!location,
-    queryFn: async () => {
-      if (!location) return [];
-      const response = await fetch(`/api/nws-alerts?lat=${location.lat}&lon=${location.lon}`);
-      // A failed NWS check is not "no alerts": surface it
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || `NWS alerts HTTP ${response.status}`);
-      }
-      const data = await response.json();
-      return data.alerts || [];
-    },
+    queryFn: ({ signal }) => fetchPointAlerts(location.lat, location.lon, signal),
     staleTime: 2 * 60 * 1000, // 2 minutes
     refetchInterval: 5 * 60 * 1000 // Refresh every 5 minutes
   });
@@ -277,7 +269,7 @@ export default function ImmediateSafetyAlerts({ location, storms, isLoading, win
     'severe weather', 'special weather'
   ];
 
-  const filteredNwsAlerts = displayAlerts.filter((alert: NWSAlert) => {
+  const filteredNwsAlerts = showAllNws ? displayAlerts : displayAlerts.filter((alert: NWSAlert) => {
     const type = (alert.type || '').toLowerCase();
     const severity = (alert.severity || '').toLowerCase();
     const urgency = (alert.urgency || '').toLowerCase();
@@ -365,7 +357,7 @@ export default function ImmediateSafetyAlerts({ location, storms, isLoading, win
       <div className="bg-red-900/30 rounded-xl p-3 sm:p-4 border border-red-600/30 mb-4 sm:mb-6">
         <div className="flex items-center gap-2 mb-3">
           <Loader2 className="h-5 w-5 text-red-400 animate-spin" />
-          <h3 className="text-lg font-semibold text-red-200">Immediate Safety Alerts</h3>
+          <h3 className="text-lg font-semibold text-red-200">{showAllNws ? 'Weather Alerts' : 'Immediate Safety Alerts'}</h3>
           <span className="bg-slate-600/50 text-slate-400 px-2 py-1 rounded-full text-xs">Locating…</span>
         </div>
         <SkeletonLoader />
@@ -383,7 +375,7 @@ export default function ImmediateSafetyAlerts({ location, storms, isLoading, win
             <AlertTriangle className="h-5 w-5 text-red-400 select-none" />
           )}
           <h3 className="text-lg font-semibold text-red-200 select-none">
-            Immediate Safety Alerts
+            {showAllNws ? 'Weather Alerts' : 'Immediate Safety Alerts'}
           </h3>
           {!alertsLoading && totalAlerts > 0 && (
             <span className="bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold">

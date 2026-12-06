@@ -1,3 +1,4 @@
+import { pagesWeather } from "@/lib/public-weather";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { apiRequest } from "@/lib/queryClient";
@@ -64,7 +65,7 @@ export function useStormData(location: Location | null, radius: number) {
   const alertRadius = 50;
   const alertsQuery = useQuery({
     queryKey: ['/api/alerts', location?.lat, location?.lon, alertRadius],
-    enabled: !!location,
+    enabled: !!location && !pagesWeather,
     refetchInterval: false,
     queryFn: async () => {
       if (!location) return [];
@@ -85,7 +86,7 @@ export function useStormData(location: Location | null, radius: number) {
     isLoading: stormsQuery.isLoading || alertsQuery.isLoading,
     refetch: () => {
       stormsQuery.refetch();
-      alertsQuery.refetch();
+      if (!pagesWeather) alertsQuery.refetch();
     },
   };
 }
