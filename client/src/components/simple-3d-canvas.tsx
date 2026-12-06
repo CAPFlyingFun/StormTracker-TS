@@ -5,6 +5,8 @@ import { formatStormEta } from '@shared/storm-utils';
 interface Simple3DCanvasProps {
   location: { lat: number; lon: number; city?: string; name?: string; } | null;
   precipitationStorms: any[];
+  radarRange: number;
+  useMetric: boolean;
   setViewMode: (mode: 'map' | 'sonar' | '3d') => void;
   tickerMessages?: string[];
   showLightning?: boolean;
@@ -85,18 +87,15 @@ const project3D = (point: Point3D, cameraDistance: number, canvasWidth: number, 
   };
 };
 
-// Convert geographic coordinates to 3D world coordinates
-const geoTo3D = (lat: number, lon: number, centerLat: number, centerLon: number): Point3D => {
-  // Simple flat projection for local area (30-mile radius)
-  const x = (lon - centerLon) * 111320 * Math.cos(centerLat * Math.PI / 180) / 1000; // km
-  const z = (lat - centerLat) * 110540 / 1000; // km - Positive Z is north
-  
-  return {
-    x: x * 0.3,  // Slightly larger scale for better spread
-    y: 0,        // Ground level
-    z: z * 0.3   // Correct Z orientation matching sonar view
-  };
-};
+// Keep column positions and distance rings in the same radial coordinate system.
+function stormPosition(storm: any, center: { lat: number; lon: number }, scale: number) {
+  const north = (storm.lat - center.lat) * 69;
+  const east = (storm.lon - center.lon) * 69 * Math.cos(center.lat * Math.PI / 180);
+  const angle = Math.atan2(east, north);
+  const miles = Number.isFinite(storm.distance) ? storm.distance : Math.hypot(east, north);
+  return { miles, bearing: (angle * 180 / Math.PI + 360) % 360,
+    point: { x: Math.sin(angle) * miles * scale, y: 0, z: Math.cos(angle) * miles * scale } };
+}
 
 // Storm info for popup
 interface StormInfo {
@@ -111,7 +110,18 @@ interface StormInfo {
   movementDir?: string;
 }
 
-export default function Simple3DCanvas({ location, precipitationStorms, setViewMode, tickerMessages: externalTickerMessages, showLightning = true }: Simple3DCanvasProps) {
+export default function Simple3DCanvas({ location, precipitationStorms, radarRange, useMetric, setViewMode, tickerMessages: externalTickerMessages, showLightning = true }: Simple3DCanvasProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      dialog?.close();
+      document.body.style.overflow = overflow;
+    };
+  }, []);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [showWaypoints, setShowWaypoints] = useState(false);
   const [showLegend, setShowLegend] = useState(false); // Collapsible legend
@@ -172,6 +182,12 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
     canvas.height = canvas.offsetHeight;
     if (canvas.width < 10 || canvas.height < 10) return;
 
+    const scaleFactor = 17.5 / radarRange;
+    const resize = new ResizeObserver(() => {
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+    });
+    resize.observe(canvas);
     const cameraDistance = 20; // Balanced view distance
 
     // Rotate a 3D point around Y axis
@@ -270,10 +286,10 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
       );
 
       // Draw circular radar-style grid floor (like sonar view)
-      const maxRadius = 50; // 50 miles
-      const ringDistances = [13, 25, 38, 50]; // Match sonar view distances
+      const maxRadius = radarRange;
+      const ringDistances = [1, 2, 3, 4].map(step => radarRange * step / 4);
       const numRadialLines = 12; // 12 radial lines (every 30 degrees)
-      const scaleFactor = 0.35; // Larger scale for better visibility
+
       
       // Draw concentric range circles with distance labels
       ringDistances.forEach((radius) => {
@@ -296,7 +312,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
         }
         
         // Outer ring is brighter
-        const isMajor = radius === 50 || radius === 25;
+        const isMajor = radius === radarRange || radius === radarRange / 2;
         ctx.strokeStyle = isMajor ? 'rgba(0, 200, 180, 0.5)' : 'rgba(0, 180, 160, 0.3)';
         ctx.lineWidth = isMajor ? 1.5 : 1;
         ctx.stroke();
@@ -311,7 +327,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
         ctx.font = '10px monospace';
         ctx.fillStyle = 'rgba(0, 220, 200, 0.7)';
         ctx.textAlign = 'center';
-        ctx.fillText(`${radius}mi`, labelProj.x, labelProj.y);
+        ctx.fillText(`${useMetric ? Math.round(radius * 1.60934) + ' km' : radius + ' mi'}`, labelProj.x, labelProj.y);
       });
       
       // Draw radial lines from center outward
@@ -394,7 +410,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
       if (precipitationStorms.length > 0) {
         // Draw simple circular storm columns directly from precipitation data
         const stormData = precipitationStorms.map(storm => {
-          const pos3D = geoTo3D(storm.lat, storm.lon, location.lat, location.lon);
+          const { point: pos3D, miles: distMiles } = stormPosition(storm, location, scaleFactor);
           const intensity = storm.dbz || storm.intensity || 25;
           const height = dbzToHeight(intensity);
           const color = dbzToColor(intensity);
@@ -404,9 +420,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
           // Calculate distance from user (in miles)
           const dLat = storm.lat - location.lat;
           const dLon = storm.lon - location.lon;
-          const distMiles = Math.sqrt(
-            Math.pow(dLat * 69, 2) + Math.pow(dLon * 69 * Math.cos(location.lat * Math.PI / 180), 2)
-          );
+
           
           // Calculate approach probability based on storm movement direction
           let approachPct = 0;
@@ -573,7 +587,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
             const count = getLightningCount(dbz);
             if (count === 0) return;
 
-            const pos3D = geoTo3D(storm.lat, storm.lon, location.lat, location.lon);
+            const { point: pos3D } = stormPosition(storm, location, scaleFactor);
             const height = dbzToHeight(dbz);
             const rotatedPos = rotateY(pos3D, currentRotation);
             const topPt = project3D({ x: rotatedPos.x, y: height - cameraHeight, z: rotatedPos.z }, cameraDistance, canvas.width, canvas.height);
@@ -779,13 +793,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
           const storm = stormPos.storm;
           const dbz = storm.dbz || storm.intensity || 25;
           
-          // Calculate distance and bearing
-          const dLat = storm.lat - location.lat;
-          const dLon = storm.lon - location.lon;
-          const distMiles = Math.sqrt(
-            Math.pow(dLat * 69, 2) + Math.pow(dLon * 69 * Math.cos(location.lat * Math.PI / 180), 2)
-          );
-          const bearing = (Math.atan2(dLon, dLat) * 180 / Math.PI + 360) % 360;
+          const { miles: distMiles, bearing } = stormPosition(storm, location, scaleFactor);
           
           // Get direction name
           const directions = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -844,12 +852,13 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
       }
       
       draw();
-      requestAnimationFrame(animate);
+      animationId = requestAnimationFrame(animate);
     };
 
-    const animationId = requestAnimationFrame(animate);
+    let animationId = requestAnimationFrame(animate);
 
     return () => {
+      resize.disconnect();
       cancelAnimationFrame(animationId);
       canvas.removeEventListener('mousedown', handleMouseDown);
       canvas.removeEventListener('mouseup', handleMouseUp);
@@ -859,7 +868,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
       canvas.removeEventListener('touchend', handleTouchEnd);
       canvas.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [location, precipitationStorms, showWaypoints, isRotating, rotationSpeed, showLightning]);
+  }, [location, precipitationStorms, showWaypoints, radarRange, useMetric, rotationSpeed, showLightning]);
 
   if (!location) {
     return (
@@ -874,7 +883,8 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
   }
 
   return (
-    <div className="fixed inset-0 bg-black z-50 select-none" style={{ userSelect: 'none', WebkitUserSelect: 'none', MozUserSelect: 'none', msUserSelect: 'none' }}>
+    <dialog ref={dialogRef} aria-label="3D storm radar" onCancel={() => setViewMode('map')} className="storm-3d-dialog select-none">
+      <div className="storm-3d-content">
       {/* Top-Left Controls for Mobile - Aligned with top navigation */}
       <div className="absolute top-4 left-4 z-10 flex gap-2 items-start">
         <Button onClick={() => setViewMode('map')} variant="outline" size="sm">
@@ -1049,7 +1059,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Distance:</span>
-              <span className="font-medium">{selectedStorm.distance.toFixed(1)} mi</span>
+              <span className="font-medium">{useMetric ? `${(selectedStorm.distance * 1.60934).toFixed(1)} km` : `${selectedStorm.distance.toFixed(1)} mi`}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Direction:</span>
@@ -1073,6 +1083,7 @@ export default function Simple3DCanvas({ location, precipitationStorms, setViewM
         </div>
       )}
 
-    </div>
+      </div>
+    </dialog>
   );
 }

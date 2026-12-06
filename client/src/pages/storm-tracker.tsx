@@ -1,4 +1,4 @@
-import { fetchPointAlerts } from "@/lib/public-weather";
+import { fetchPointAlerts, pagesWeather } from "@/lib/public-weather";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getStormCategory, getCompassDirection, calculateApproachAngle, isStormApproaching, calculateETA, formatStormEta } from "@shared/storm-utils";
 import { useLocation } from "@/hooks/use-location";
@@ -865,6 +865,11 @@ export default function StormTracker() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900 text-white">
+      {location && viewMode === '3d' && (
+        <Simple3DCanvas location={location} precipitationStorms={precipitationStorms}
+          radarRange={radarRange} useMetric={useMetric} setViewMode={setViewMode}
+          tickerMessages={tickerMessages} showLightning={showLightning} />
+      )}
       <Header 
         useMetric={useMetric}
         onUnitsChange={setUseMetric}
@@ -944,12 +949,15 @@ export default function StormTracker() {
       
       <div className="p-3 sm:p-6">
         {!location ? (
+          <>
           <LocationSetup
             onGPSLocation={handleGPSLocation}
             onLocationSearch={handleLocationSearch}
             onLocationSelect={handleDirectLocationSelect}
             isLoading={locationLoading}
           />
+          {pagesWeather && <p className="mt-3 text-center text-xs text-slate-400">Public radar and US forecasts · Some server-backed features are unavailable.</p>}
+          </>
         ) : (
           <>
             {/* === MOBILE: Compact Location Header === */}
@@ -1012,7 +1020,7 @@ export default function StormTracker() {
             {/* === MOBILE: Critical Alert Banner === */}
             {criticalAlerts.length > 0 && (
               <div className="lg:hidden mb-3 space-y-1.5">
-                {criticalAlerts.map((alert, i) => {
+                {criticalAlerts.filter(alert => alert.type !== 'info' || mobileTab === 'radar' || mobileTab === 'alerts').map((alert, i) => {
                   const getBorderStyle = () => {
                     if (alert.type === 'info') return { borderColor: 'rgb(71 85 105 / 0.4)', borderWidth: '1px' };
                     if (alert.impactPct >= 75) return { borderColor: '#f87171', borderWidth: '3px' };
@@ -1401,15 +1409,6 @@ export default function StormTracker() {
                     />
                   )}
                   
-                  {viewMode === '3d' && (
-                    <Simple3DCanvas 
-                      location={location} 
-                      precipitationStorms={precipitationStorms}
-                      setViewMode={setViewMode}
-                      tickerMessages={tickerMessages}
-                      showLightning={showLightning}
-                    />
-                  )}
                 </div>
 
                 <div className="hidden lg:flex lg:flex-col lg:w-64 space-y-3">
@@ -1541,15 +1540,6 @@ export default function StormTracker() {
                           console.log('Storm clicked in sonar:', storm);
                         }}
                         className=""
-                        showLightning={showLightning}
-                      />
-                    )}
-                    {viewMode === '3d' && (
-                      <Simple3DCanvas 
-                        location={location} 
-                        precipitationStorms={precipitationStorms}
-                        setViewMode={setViewMode}
-                        tickerMessages={tickerMessages}
                         showLightning={showLightning}
                       />
                     )}
