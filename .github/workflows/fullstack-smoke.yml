@@ -58,9 +58,13 @@ jobs:
           PORT=5000 nohup npm start > server.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:5000/ >/dev/null && break; sleep 1; done
 
-      - name: Install a browser for the test (not an app dependency)
-        run: npm install --no-save --no-audit playwright@1.58.2 && npx playwright install --with-deps chromium
+      - name: Install the test driver (not an app dependency; uses the runner's Chrome)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --no-save --no-audit playwright@1.58.2
       - name: Smoke test (live upstreams)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
         run: node scripts/smoke-fullstack.mjs
 
       - name: Server logs

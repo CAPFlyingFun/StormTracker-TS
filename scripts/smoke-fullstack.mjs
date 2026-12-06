@@ -95,7 +95,7 @@ try {
 } catch (e) { R.nwsActivePoint = { error: e.message }; }
 
 // ---- 5. browser: location selection + persistence, radar images, storm list ---
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const ctx = await browser.newContext({ viewport: { width: 430, height: 932 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
 const page = await ctx.newPage();
 const consoleErrors = [];
