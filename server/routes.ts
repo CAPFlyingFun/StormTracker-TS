@@ -9,6 +9,11 @@ import { formatStormEta } from "@shared/storm-utils";
 import { generateWeatherAssessment } from "./ai-assistant";
 
 // NWS Alerts API integration
+// Radar could not be read (metadata or tiles failed). Distinct from "no storms".
+class RadarUnavailableError extends Error {
+  constructor(message: string) { super(message); this.name = 'RadarUnavailableError'; }
+}
+
 async function fetchNWSAlerts(lat: number, lon: number) {
   try {
     // NWS API requires specific user agent
@@ -1704,7 +1709,18 @@ Return ONLY a JSON array of 5 strings.`;
       const longitude = parseFloat(lon as string);
       
       const alertsData = await fetchNWSAlerts(latitude, longitude);
-      
+
+      // An upstream failure is NOT "no alerts": report it as a gateway error so
+      // the UI can say the check failed instead of showing an all-clear.
+      if (alertsData.error) {
+        return res.status(502).json({
+          error: `NWS alerts unavailable: ${alertsData.error}`,
+          location: `${latitude}, ${longitude}`,
+          source: 'National Weather Service',
+          alerts: null,
+        });
+      }
+
       res.json({
         location: `${latitude}, ${longitude}`,
         alerts: alertsData.alerts,
@@ -1716,11 +1732,7 @@ Return ONLY a JSON array of 5 strings.`;
       
     } catch (error) {
       console.error("NWS alerts endpoint error:", error);
-      res.status(500).json({ 
-        error: "Failed to fetch NWS alerts",
-        alerts: [],
-        alertCount: 0
-      });
+      res.status(500).json({ error: "Failed to fetch NWS alerts", alerts: null });
     }
   });
 
@@ -1832,7 +1844,10 @@ Return ONLY a JSON array of 5 strings.`;
       res.json(storms);
     } catch (error) {
       console.error("Storm detection error:", error);
-      res.status(500).json({ message: "Failed to detect storms" });
+      // Radar could not be read: say so (an empty list would read as "no storms")
+      const msg = error instanceof Error ? error.message : 'Unknown error';
+      res.status(error instanceof RadarUnavailableError ? 502 : 500)
+        .json({ message: `Storm detection failed: ${msg}` });
     }
   });
 
@@ -2090,15 +2105,23 @@ Return ONLY a JSON array of 5 strings.`;
       const angleSectors = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]; // Angular sectors in degrees
       
       const sectorStorms = [];
+      const tileErrors: string[] = [];
+      let samples = 0;
       
       // Search each sector for precipitation activity
       for (const distance of distanceRings) {
         for (const angle of angleSectors) {
-          const sectorStorm = await searchSectorForRainViewer(centerLat, centerLon, distance, angle, latestFrame);
+          samples++;
+          const sectorStorm = await searchSectorForRainViewer(centerLat, centerLon, distance, angle, latestFrame, radarData.host, tileErrors);
           if (sectorStorm && sectorStorm.intensity >= 25) { // 25+ dBZ threshold
             sectorStorms.push(sectorStorm);
           }
         }
+      }
+      // If radar tiles could not be read, the zeros above mean "unknown", not "dry"
+      if (tileErrors.length) {
+        throw new RadarUnavailableError(
+          `${tileErrors.length}/${samples} radar samples failed (${Array.from(new Set(tileErrors)).slice(0, 3).join('; ')})`);
       }
       
       // Group nearby sector storms and keep only the strongest in each area
@@ -2149,7 +2172,9 @@ Return ONLY a JSON array of 5 strings.`;
       
     } catch (error) {
       console.error("RainViewer analysis error:", error);
-      return fallbackStormDetection(centerLat, centerLon, radius);
+      // No silent fallback: an unreadable radar frame must not look like clear skies
+      throw error instanceof RadarUnavailableError ? error
+        : new RadarUnavailableError(error instanceof Error ? error.message : String(error));
     }
     
     return storms;
@@ -2170,7 +2195,7 @@ Return ONLY a JSON array of 5 strings.`;
   }
 
   // Search a specific sector for RainViewer precipitation data
-  async function searchSectorForRainViewer(centerLat: number, centerLon: number, distanceMiles: number, angleDegrees: number, radarFrame: any) {
+  async function searchSectorForRainViewer(centerLat: number, centerLon: number, distanceMiles: number, angleDegrees: number, radarFrame: any, host?: string, errors?: string[]) {
     // Convert polar coordinates to lat/lon
     const distanceInDegrees = distanceMiles / 69.0; // Rough conversion: 1 degree ≈ 69 miles
     const angleInRadians = (angleDegrees * Math.PI) / 180;
@@ -2180,7 +2205,7 @@ Return ONLY a JSON array of 5 strings.`;
     const sectorLon = centerLon + (distanceInDegrees * Math.sin(angleInRadians));
     
     // Parse actual radar tile to get real dBZ value
-    const intensity = await parseRadarTileForDbz(sectorLat, sectorLon, radarFrame, 'rainviewer');
+    const intensity = await parseRadarTileForDbz(sectorLat, sectorLon, radarFrame, 'rainviewer', host, errors);
     
     // Return storm data if intensity is above threshold
     if (intensity >= 20) {
@@ -2197,7 +2222,7 @@ Return ONLY a JSON array of 5 strings.`;
   }
 
   // Parse actual radar tile to extract real dBZ value at specific coordinates
-  async function parseRadarTileForDbz(lat: number, lon: number, radarFrame: any, source: 'rainviewer' | 'nexrad' = 'rainviewer'): Promise<number> {
+  async function parseRadarTileForDbz(lat: number, lon: number, radarFrame: any, source: 'rainviewer' | 'nexrad' = 'rainviewer', host?: string, errors?: string[]): Promise<number> {
     try {
       const sharp = await import('sharp');
       
@@ -2212,7 +2237,10 @@ Return ONLY a JSON array of 5 strings.`;
         tileSize = 256;
         const tileX = Math.floor((lon + 180) / 360 * Math.pow(2, zoom));
         const tileY = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom));
-        tileUrl = `https://tilecache.rainviewer.com/v2/radar/${radarFrame.time}/${tileSize}/${zoom}/${tileX}/${tileY}/2/1_1.png`;
+        // Frames are addressed by the `path` RainViewer publishes in its metadata
+        // (e.g. /v2/radar/<id>), not by their timestamp — the old /v2/radar/<time>
+        // URLs now answer 404/410.
+        tileUrl = `${host || 'https://tilecache.rainviewer.com'}${radarFrame.path}/${tileSize}/${zoom}/${tileX}/${tileY}/2/1_1.png`;
       } else {
         // NEXRAD uses different tile system
         zoom = 6;
@@ -2235,6 +2263,7 @@ Return ONLY a JSON array of 5 strings.`;
       
       if (!response.ok) {
         console.log(`❌ Radar tile fetch failed: ${response.status} ${response.statusText}`);
+        errors?.push(`tile HTTP ${response.status}`);
         return 0;
       }
       
@@ -2279,6 +2308,7 @@ Return ONLY a JSON array of 5 strings.`;
       
     } catch (error) {
       console.log(`❌ Radar tile parsing error: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      errors?.push(error instanceof Error ? error.message : 'tile parse error');
       return 0;
     }
   }
@@ -2503,9 +2533,6 @@ Return ONLY a JSON array of 5 strings.`;
   }
 
   // Fallback storm detection for error cases
-  function fallbackStormDetection(lat: number, lon: number, radius: number): any[] {
-    return []; // Return empty array if radar analysis fails
-  }
 
   // Lightning data endpoint (Blitzortung.org proxy)
   app.get("/api/lightning", async (req, res) => {
@@ -2745,6 +2772,15 @@ Return ONLY a JSON array of 5 strings.`;
   });
 
   // Proxy RainViewer API to bypass network restrictions
+  // RainViewer frame list, cached briefly so every tile request does not refetch it
+  let rvMetaCache: { at: number; data: any } | null = null;
+  async function getRainViewerMeta(): Promise<any> {
+    if (rvMetaCache && Date.now() - rvMetaCache.at < 60_000) return rvMetaCache.data;
+    const data = await fetchRainViewerData();
+    rvMetaCache = { at: Date.now(), data };
+    return data;
+  }
+
   app.get('/api/rainviewer', async (req, res) => {
     try {
       const response = await fetch('https://api.rainviewer.com/public/weather-maps.json');
@@ -2765,12 +2801,22 @@ Return ONLY a JSON array of 5 strings.`;
   app.get('/api/rainviewer/tile/:timestamp/:size/:z/:x/:y/:color/:smooth.png', async (req, res) => {
     try {
       const { timestamp, size, z, x, y, color, smooth } = req.params;
-      const tileUrl = `https://tilecache.rainviewer.com/v2/radar/${timestamp}/${size}/${z}/${x}/${y}/${color}/${smooth}.png`;
+      // The client asks by frame timestamp; RainViewer serves tiles by the frame's
+      // published `path`. Resolve it from (cached) metadata instead of guessing.
+      const meta = await getRainViewerMeta();
+      const frames = [...(meta?.radar?.past || []), ...(meta?.radar?.nowcast || [])];
+      const frame = frames.find((f: any) => String(f.time) === String(timestamp));
+      if (!frame) {
+        res.status(410).send(`RainViewer frame ${timestamp} is not in the current frame list`);
+        return;
+      }
+      const tileUrl = `${meta.host || 'https://tilecache.rainviewer.com'}${frame.path}/${size}/${z}/${x}/${y}/${color}/${smooth}.png`;
       
       const response = await fetch(tileUrl);
       
       if (!response.ok) {
-        res.status(404).send('Tile not found');
+        res.status(response.status === 404 || response.status === 410 ? response.status : 502)
+          .send(`RainViewer tile HTTP ${response.status}`);
         return;
       }
       
@@ -2783,7 +2829,7 @@ Return ONLY a JSON array of 5 strings.`;
       res.send(Buffer.from(buffer));
     } catch (error) {
       console.error('Error proxying RainViewer tile:', error);
-      res.status(500).send('Failed to fetch tile');
+      res.status(502).send('RainViewer unavailable');
     }
   });
 
@@ -2826,8 +2872,8 @@ Return ONLY a JSON array of 5 strings.`;
       res.json({ site: nearest.id });
     } catch (error) {
       console.error('Nearby radar error:', error);
-      // Always return a fallback site
-      res.json({ site: 'MOB' }); // Mobile, AL as default for Gulf Coast
+      // A bad request is a bad request — not a silent "Mobile, AL"
+      res.status(400).json({ error: 'lat and lon are required' });
     }
   });
 

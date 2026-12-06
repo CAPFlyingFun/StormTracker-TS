@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 
+// Tell the storm list whether the last radar scan could actually be read. A scan
+// whose tiles failed must not be presented as "no storms detected".
+function reportRadarSample(source: string, failed: number, total: number, error?: string) {
+  window.dispatchEvent(new CustomEvent('radarSampleStatus', {
+    detail: { source, failed, total, error: error || null, at: Date.now() },
+  }));
+}
+
 interface Location {
   lat: number;
   lon: number;
@@ -2029,6 +2037,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
       let totalPrecipitationAreas = 0;
       let totalProcessedPixels = 0;
 
+      let failedTiles = 0;
       // Sample each tile for precipitation using NEXRAD
       for (const tile of tilesToCheck) {
         try {
@@ -2044,14 +2053,17 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
           const img = new Image();
           img.crossOrigin = 'anonymous';
           
+          let tileFailed = false;
           await new Promise<void>((resolve, reject) => {
             img.onload = () => {
               ctx.drawImage(img, 0, 0);
               resolve();
             };
-            img.onerror = () => resolve();
+            // A tile that fails to load is UNKNOWN, not "no rain": count it
+            img.onerror = () => { tileFailed = true; resolve(); };
             img.src = tileUrl;
           });
+          if (tileFailed) { failedTiles++; continue; }
 
           const imageData = ctx.getImageData(0, 0, tileSize, tileSize);
           const data = imageData.data;
@@ -2152,10 +2164,12 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
             }
           });
         } catch (error) {
-          // Skip this tile on error
+          // Unreadable tile (e.g. CORS-tainted canvas): unknown, not dry
+          failedTiles++;
           continue;
         }
       }
+      reportRadarSample(radarSource, failedTiles, tilesToCheck.length);
 
       // Enhanced device-based waypoint limits for large storm systems (Caribbean-scale events)
       const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
@@ -2215,6 +2229,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
       
     } catch (error) {
       console.error('Error sampling NEXRAD dBZ:', error);
+      reportRadarSample('nexrad', 0, 0, error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -2263,6 +2278,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
         return;
       }
 
+      let failedTiles = 0;
       // Sample each tile for precipitation using RainViewer
       for (const tile of tilesToCheck) {
         try {
@@ -2278,14 +2294,17 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
           const img = new Image();
           img.crossOrigin = 'anonymous';
           
+          let tileFailed = false;
           await new Promise<void>((resolve, reject) => {
             img.onload = () => {
               ctx.drawImage(img, 0, 0);
               resolve();
             };
-            img.onerror = () => resolve();
+            // A tile that fails to load is UNKNOWN, not "no rain": count it
+            img.onerror = () => { tileFailed = true; resolve(); };
             img.src = tileUrl;
           });
+          if (tileFailed) { failedTiles++; continue; }
 
           const imageData = ctx.getImageData(0, 0, tileSize, tileSize);
           const data = imageData.data;
@@ -2386,10 +2405,12 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
             }
           });
         } catch (error) {
-          // Skip this tile on error
+          // Unreadable tile (e.g. CORS-tainted canvas): unknown, not dry
+          failedTiles++;
           continue;
         }
       }
+      reportRadarSample(radarSource, failedTiles, tilesToCheck.length);
 
       // Enhanced device-based waypoint limits for large storm systems (Caribbean-scale events)
       const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
@@ -2449,6 +2470,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
       
     } catch (error) {
       console.error('Error sampling RainViewer dBZ:', error);
+      reportRadarSample('rainviewer', 0, 0, error instanceof Error ? error.message : String(error));
     }
   };
 

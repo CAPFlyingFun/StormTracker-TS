@@ -28,6 +28,9 @@ interface StormPanelProps {
   formatDistance: (miles: number) => string;
   formatSpeed: (mph: number) => string;
   isLoading: boolean;
+  // Result of the last radar scan. When tiles failed, "0 storms" means
+  // "could not check", and the panel must say so instead of an all-clear.
+  scanStatus?: { source: string; failed: number; total: number; error: string | null } | null;
   radarSource?: 'rainviewer' | 'nexrad';
   userLocation?: { lat: number; lon: number; name: string };
   stormFilters?: {
@@ -176,7 +179,7 @@ const getRainfallRate = (dbz: number): { mmh: number; inh: number } => {
   return { mmh: 0, inh: 0 };
 };
 
-export default function StormPanel({ storms, formatDistance, formatSpeed, isLoading, radarSource, userLocation, stormFilters, alertPreferences }: StormPanelProps & { stormFilters?: any; alertPreferences?: any }) {
+export default function StormPanel({ storms, formatDistance, formatSpeed, isLoading, scanStatus, radarSource, userLocation, stormFilters, alertPreferences }: StormPanelProps & { stormFilters?: any; alertPreferences?: any }) {
   const { at } = useAutoTranslate();
   // Local filter state that syncs with the map's precipitation waypoints legend
   const [currentFilters, setCurrentFilters] = useState({
@@ -370,7 +373,16 @@ export default function StormPanel({ storms, formatDistance, formatSpeed, isLoad
         {isLoading && <Loader2 className="h-4 w-4 animate-spin text-blue-400 select-none" />}
       </div>
       
-      {sortedStorms.length === 0 ? (
+      {sortedStorms.length === 0 && !isLoading && scanStatus && (scanStatus.error || scanStatus.failed > 0) ? (
+        <div className="text-center py-8" data-testid="storm-scan-error">
+          <p className="text-amber-300">Radar could not be read — storms not checked</p>
+          <p className="text-slate-500 text-xs mt-1.5">
+            {scanStatus.error
+              ? `${scanStatus.source.toUpperCase()} scan failed: ${scanStatus.error}`
+              : `${scanStatus.failed} of ${scanStatus.total} ${scanStatus.source.toUpperCase()} radar tiles failed to load`}
+          </p>
+        </div>
+      ) : sortedStorms.length === 0 ? (
         <div className="text-center py-8">
           <p className="text-slate-400">
             {isLoading ? 'Scanning radar for storms...' : 'No storms detected in your area'}

@@ -344,6 +344,13 @@ export default function StormTracker() {
   const [showTimeLabels, setShowTimeLabels] = useState(false);
   const [showLightning, setShowLightning] = useState(true);
   const [precipitationStorms, setPrecipitationStorms] = useState<any[]>([]);
+  // Last radar scan result from the map (failed tiles => "not checked", not "clear")
+  const [radarScanStatus, setRadarScanStatus] = useState<{ source: string; failed: number; total: number; error: string | null } | null>(null);
+  useEffect(() => {
+    const onStatus = (e: any) => setRadarScanStatus(e.detail || null);
+    window.addEventListener('radarSampleStatus', onStatus);
+    return () => window.removeEventListener('radarSampleStatus', onStatus);
+  }, []);
   const [showStormFilteringSettings, setShowStormFilteringSettings] = useState(false);
   const [sectionOrder, setSectionOrder] = useState<string[]>(getSectionOrder);
   const [showSectionReorder, setShowSectionReorder] = useState(false);
@@ -1150,6 +1157,7 @@ export default function StormTracker() {
                       location={location}
                       storms={filteredStorms}
                       isLoading={stormDataLoading}
+                        scanStatus={radarScanStatus}
                       windsAloftData={windsAloftData}
                     />
                   );
@@ -1475,6 +1483,7 @@ export default function StormTracker() {
                         formatDistance={formatDistance}
                         formatSpeed={formatSpeed}
                         isLoading={stormDataLoading}
+                        scanStatus={radarScanStatus}
                         radarSource={currentRadarSource}
                         userLocation={location}
                         stormFilters={stormFilters}
@@ -1716,6 +1725,7 @@ export default function StormTracker() {
                     formatDistance={formatDistance}
                     formatSpeed={formatSpeed}
                     isLoading={stormDataLoading}
+                        scanStatus={radarScanStatus}
                     radarSource={currentRadarSource}
                     userLocation={location}
                     stormFilters={stormFilters}
@@ -1762,6 +1772,7 @@ export default function StormTracker() {
                   location={location}
                   storms={filteredStorms}
                   isLoading={stormDataLoading}
+                        scanStatus={radarScanStatus}
                   windsAloftData={windsAloftData}
                 />
               )}
