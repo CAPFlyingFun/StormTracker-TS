@@ -1,3 +1,4 @@
+import { pagesWeather } from "@/lib/public-weather";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -480,7 +481,40 @@ function NWSAlertCard({ alert }: { alert: any }) {
   );
 }
 
-export default function WeatherDashboard({ lat, lon, useMetric, locationName }: WeatherDashboardProps) {
+export default function WeatherDashboard(props: WeatherDashboardProps) {
+  return pagesWeather ? <PublicForecast {...props} /> : <ServerWeatherDashboard {...props} />;
+}
+
+interface ForecastPeriod {
+  number: number;
+  name: string;
+  detailedForecast: string;
+}
+
+function PublicForecast({ lat, lon, useMetric, locationName }: WeatherDashboardProps) {
+  const forecast = useQuery({
+    queryKey: ['nws-public-forecast', lat, lon, useMetric],
+    queryFn: async ({ signal }) => {
+      const point = await fetch(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`, { signal });
+      if (!point.ok) throw new Error("NWS forecast unavailable for this location");
+      const url = new URL((await point.json()).properties.forecast);
+      url.searchParams.set('units', useMetric ? 'si' : 'us');
+      const response = await fetch(url, { signal });
+      if (!response.ok) throw new Error("NWS forecast unavailable");
+      const periods: ForecastPeriod[] = (await response.json()).properties.periods;
+      if (!periods?.length) throw new Error("No forecast periods available");
+      return periods;
+    },
+  });
+  return <section className="space-y-3 rounded-xl bg-slate-900 p-4">
+    <h2 className="font-semibold">NWS forecast · {locationName}</h2>
+    {forecast.isLoading && <p>Loading forecast…</p>}
+    {forecast.isError && <p>Forecast unavailable. <button onClick={() => forecast.refetch()} className="underline">Retry</button></p>}
+    {forecast.data?.slice(0, 6).map(period => <p key={period.number}><strong>{period.name}</strong> · {period.detailedForecast}</p>)}
+  </section>;
+}
+
+function ServerWeatherDashboard({ lat, lon, useMetric, locationName }: WeatherDashboardProps) {
   const [expanded, setExpanded] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const { t, language } = useLanguage();

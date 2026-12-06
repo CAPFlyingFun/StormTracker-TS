@@ -1,3 +1,4 @@
+import { pagesWeather } from "@/lib/public-weather";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -101,6 +102,12 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
   const [showSectorGrid, setShowSectorGrid] = useState(true);
   const [currentFrame, setCurrentFrame] = useState(10);
   const [radarFrames, setRadarFrames] = useState<(string | number)[]>([]);
+  const publicFrameUrls = useRef(new Map<number, string>());
+  const radarTile = (time: string | number, z: string | number, x: string | number, y: string | number) => {
+    const base = pagesWeather ? publicFrameUrls.current.get(Number(time)) : `/api/rainviewer/tile/${time}`;
+    if (!base) throw new Error("Radar frame unavailable");
+    return `${base}/256/${z}/${x}/${y}/2/1_1.png`;
+  };
   const [radarSource, setRadarSource] = useState<'rainviewer' | 'nexrad' | 'visual-crossing'>(externalRadarSource || 'rainviewer'); // RainViewer primary
   const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(-1);
   const [nexradSite, setNexradSite] = useState<string>('');
@@ -271,11 +278,14 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     const loadRadarFrames = async () => {
       if (radarSource === 'rainviewer') {
         try {
-          const response = await fetch('/api/rainviewer');
+          const response = await fetch(pagesWeather ? 'https://api.rainviewer.com/public/weather-maps.json' : '/api/rainviewer');
+          if (!response.ok) throw new Error(`Radar frames unavailable (${response.status})`);
           if (cancelled) return;
           const data = await response.json();
           if (cancelled) return;
           if (data.radar && data.radar.past) {
+            if (!data.radar.past.length) throw new Error("No radar frames available");
+            if (pagesWeather) publicFrameUrls.current = new Map(data.radar.past.map((frame: {time: number, path: string}) => [frame.time, `${data.host}${frame.path}`]));
             const frames = data.radar.past.map((frame: any) => frame.time);
             setRadarFrames(frames);
             setCurrentFrame(Math.max(0, frames.length - 1));
@@ -285,6 +295,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
           }
         } catch (error) {
           if (cancelled) return;
+          reportRadarSample('rainviewer', 0, 0, String(error));
           console.error('Failed to load RainViewer frames:', error);
         }
       } else {
@@ -294,6 +305,13 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
             return;
           }
           
+          if (pagesWeather) {
+            // The US mosaic covers all stations and needs no nearest-site lookup.
+            setRadarFrames(['current']);
+            setCurrentFrame(0);
+            setCurrentFrameIndex(0);
+            return;
+          }
           const nearbyResponse = await fetch('/api/nexrad/nearby', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -410,7 +428,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
     const map = mapInstanceRef.current;
     if (map && window.L) {
       if (radarSource === 'rainviewer') {
-        const tileUrlTemplate = `/api/rainviewer/tile/${timestamp}/256/{z}/{x}/{y}/2/1_1.png`;
+        const tileUrlTemplate = radarTile(timestamp, '{z}', '{x}', '{y}');
         radarLayerRef.current = window.L.tileLayer(tileUrlTemplate, {
           opacity: 0.6,
           zIndex: 200,
@@ -1762,6 +1780,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
 
     const timestamp = radarFrames[frameIndex ?? currentFrame] || radarFrames[radarFrames.length - 1];
 
+    if (radarSource === 'rainviewer' && timestamp === 'current') return;
     // Remove existing radar layer first
     if (radarLayerRef.current) {
       try {
@@ -1777,7 +1796,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
         // RainViewer global radar with proxy
         // Ensure we have a valid timestamp for RainViewer
         const validTimestamp = timestamp && timestamp !== 'current' ? timestamp : Math.floor(Date.now() / 1000);
-        const rainviewerUrl = `/api/rainviewer/tile/${validTimestamp}/256/{z}/{x}/{y}/2/1_1.png`;
+        const rainviewerUrl = radarTile(validTimestamp, '{z}', '{x}', '{y}');
         
         radarLayerRef.current = window.L.tileLayer(rainviewerUrl, {
           attribution: 'RainViewer',
@@ -2277,7 +2296,7 @@ export default function StormMap({ location, storms, radarRange, formatDistance,
       // Sample each tile for precipitation using RainViewer
       for (const tile of tilesToCheck) {
         try {
-          const tileUrl = `/api/rainviewer/tile/${timestamp}/256/${zoom}/${tile.x}/${tile.y}/2/1_1.png`;
+          const tileUrl = radarTile(timestamp, zoom, tile.x, tile.y);
           
           const canvas = document.createElement('canvas');
           const tileSize = 256;
